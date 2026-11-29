@@ -33,7 +33,7 @@ namespace ArcGISClaude.Engine
         /// claude is a .cmd shim — so only characters a model id can contain are allowed.
         /// </summary>
         public static bool IsValidModelId(string id)
-            => string.IsNullOrEmpty(id) || System.Text.RegularExpressions.Regex.IsMatch(id, @"^[A-Za-z0-9._\-\[\]]+$");
+            => string.IsNullOrEmpty(id) || System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[A-Za-z0-9._\-\[\]]+\z"); // \z: $ would allow a trailing newline
 
         /// <summary>
         /// Permission mode passed to the engine. "bypassPermissions" honours the

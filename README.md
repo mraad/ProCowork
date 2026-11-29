@@ -177,7 +177,8 @@ Generated code runs automatically and some edits are irreversible. The bundled `
 instructs Claude to use **edit sessions** (so a failure rolls back), **back up** layers
 before destructive ops, and **state row counts** before deletes. The tools themselves add
 three guards: `update_field` runs in an edit session (a failure part-way changes nothing,
-and versioned enterprise data accepts the edit), a data tool asked for `selected_only` **refuses** when nothing is selected
+and versioned enterprise data accepts the edit; feature services have no edit session, so
+rows written before a failure stay written), a data tool asked for `selected_only` **refuses** when nothing is selected
 (rather than quietly hitting every row), and `ping` reports `unsaved_edits` so Claude
 asks you to save or discard Pro's own pending edits before ArcPy writes to the same
 workspace. To reintroduce an approval step, change `PermissionMode` in `EngineSettings`
