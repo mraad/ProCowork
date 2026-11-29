@@ -162,7 +162,10 @@ namespace ArcGISClaude.Engine
             // The engine emits Markdown (its natural format); the chat panel converts
             // that Markdown to HTML and renders it via HtmlPresenter.
             var args = "-p --output-format stream-json --input-format stream-json --verbose" +
-                       $" --mcp-config \"{_mcpConfigPath}\"";
+                       $" --mcp-config \"{_mcpConfigPath}\"" +
+                       // Ignore a shared .mcp.json in the workspace (older builds wrote
+                       // one): it may hold another Pro window's bridge.
+                       " --strict-mcp-config";
             if (!string.IsNullOrEmpty(s.PermissionMode))
                 args += $" --permission-mode {s.PermissionMode}";
             if (!EngineSettings.IsValidModelId(s.Model))

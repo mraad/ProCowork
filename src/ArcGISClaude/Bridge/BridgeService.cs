@@ -386,7 +386,9 @@ namespace ArcGISClaude.Bridge
             // search_cursor's own default (RunScript.pyt's DEFAULT_SEARCH_LIMIT) only
             // applies when the engine omits "limit" entirely; fill in the configured
             // default here so the Options-page setting actually takes effect.
-            if (op == "search_cursor" && args["limit"] == null)
+            // A JSON null is a JValue, not a C# null; treat it as omitted, or the
+            // cursor reads every row.
+            if (op == "search_cursor" && (args["limit"] == null || args["limit"].Type == JTokenType.Null))
                 args["limit"] = EngineSettings.Current.SearchRowLimit;
             return await _runner.RunAsync(op, args, ct).ConfigureAwait(false);
         }

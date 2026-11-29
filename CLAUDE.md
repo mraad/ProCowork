@@ -6,7 +6,7 @@ An ArcGIS Pro **add-in** ("ProCowork in ArcGIS Pro") that embeds the Claude Code
 
 ## Build
 
-The only automated check is `python tests/check_tool_catalogs.py` (plain Python, no ArcPy): it fails when the three tool lists below disagree. This is a Windows/ArcGIS Pro SDK project — it does not build on macOS/Linux, and it does not run outside ArcGIS Pro.
+The automated checks are plain Python, no ArcPy: `python tests/check_tool_catalogs.py` fails when the three tool lists below disagree, and `python tests/test_layer_or_path.py` pins RunScript's path-vs-layer rule (with a stub `arcpy`). This is a Windows/ArcGIS Pro SDK project — it does not build on macOS/Linux, and it does not run outside ArcGIS Pro.
 
 - **Must use full-framework MSBuild, not `dotnet build`.** `dotnet build` compiles but cannot run the Esri `.esriAddinX` packaging task (it uses `CodeTaskFactory`, unsupported by .NET-Core MSBuild), so no add-in is produced. Always **Release, x64**.
 - Requires: ArcGIS Pro SDK for .NET, Visual Studio 2022+, .NET 10 SDK, with `dotnet` on PATH (the SDK resolver needs it).
@@ -46,18 +46,18 @@ Data flow of one live-project tool call:
 **Why the bridge exists (the core constraint):** `arcpy.mp.ArcGISProject("CURRENT")` only resolves inside Pro's own Python on the foreground GP thread. Rather than keep a long-lived Python daemon there (which goes stale), a persistent **C# bridge** owns the session and, per request, either answers instantly from the .NET SDK (reads) or stands up **one fresh ArcPy geoprocessing tool** (writes) — no daemon to outlive its host.
 
 ### Ownership & lifecycle (who owns what)
-- `Module1` (the add-in Module, `autoLoad="true"`) owns **`BridgeService`** for the whole Pro session. It starts the bridge *first* (to learn the loopback port), then seeds the workspace + `.mcp.json`. The bridge is fully automatic — no UI to start/stop it.
+- `Module1` (the add-in Module, `autoLoad="true"`) owns **`BridgeService`** for the whole Pro session. It starts the bridge *first* (to learn the loopback port), then seeds the workspace + this process's `.mcp.<pid>.json`. The bridge is fully automatic — no UI to start/stop it.
 - `ChatDockPaneViewModel` owns the **Claude engine** (`ClaudeCodeProcess`), one per chat session, and respawns it (`EnsureEngine`) if it dies. Detaches events + disposes the old one to avoid handle/subscription leaks.
 
 ### The bridge protocol (`Bridge/BridgeService.cs`)
 - MCP **streamable HTTP** served in-process: stateless `POST /mcp` with a JSON-RPC 2.0 body, answered with a single `application/json` response (no SSE, no session id, no python child). Tool catalog lives in `Bridge/McpTools.cs` as one JSON literal.
 - Loopback only, **ephemeral port** (OS-chosen at startup). Raw `TcpListener` + minimal hand-rolled HTTP/1.1, deliberately *not* `HttpListener` — HTTP.sys URL ACLs won't let a non-admin process bind the `127.0.0.1` literal, and `HttpListener` can't bind port 0.
-- URL + Bearer token are written into the generated `.mcp.json` (`"type": "http"`), rewritten each session (because the port changes).
+- URL + Bearer token are written into the generated `.mcp.<pid>.json` (`"type": "http"`), one file per Pro process and rewritten each session (the port and token change). The engine runs with `--strict-mcp-config`, so a second Pro window's file (or a shared `.mcp.json` from an older build) can never point it at the wrong project; the file is deleted on shutdown.
 - **Serial dispatch** — a `SemaphoreSlim(1,1)` gate around `tools/call` dispatch guarantees one tool call at a time, no GP re-entrancy. `initialize`/`tools/list`/`ping` answer outside the gate so they never block behind a long GP run.
 
 ### Read path vs write path (`DispatchAsync`)
 - **Reads** (`list_layers`, `get_field_list`, `describe_layer`, `feature_count`, `select_by_attribute`, `zoom_to_layer`, `ping`) → `AppStateOps` on Pro's CIM thread via the .NET SDK. **No ArcPy, no `"CURRENT"`** — fast and works even with no project open.
-- **Everything else** (`run_python_*`, `add_field`, `calc_field`, `update_field`, `search_cursor`, `run_geoprocessing`) → `ScriptRunner` runs `RunScript.pyt\RunScript` as a **fresh foreground GP tool per call** (`GPExecuteToolFlags.GPThread | RefreshProjectItems`: kept out of the user's GP history, but new datasets show in the Catalog pane). Request JSON is the tool's input `GPString`; result JSON is a derived `GPString` read from `IGPResult.ReturnValue`, so this path uses no file polling, watcher, or IPC spool. 290 s timeout (just under the 320 s per-request timeout in `.mcp.json`) — note the GP framework only honours the cancel once the tool yields, so a hung first call can overrun it.
+- **Everything else** (`run_python_*`, `add_field`, `calc_field`, `update_field`, `search_cursor`, `run_geoprocessing`) → `ScriptRunner` runs `RunScript.pyt\RunScript` as a **fresh foreground GP tool per call** (`GPExecuteToolFlags.GPThread | RefreshProjectItems`: kept out of the user's GP history, but new datasets show in the Catalog pane). Request JSON is the tool's input `GPString`; result JSON is a derived `GPString` read from `IGPResult.ReturnValue`, so this path uses no file polling, watcher, or IPC spool. 290 s timeout (just under the 320 s per-request timeout in `.mcp.<pid>.json`) — note the GP framework only honours the cancel once the tool yields, so a hung first call can overrun it.
 - **Path vs layer is a semantic split, not just robustness.** A data-source path (from `list_layers`' `source`) is the whole dataset and needs no `CURRENT`; a live layer object is the user's view — arcpy cursors and GP tools given it honour the layer's selection and definition query. The curated data ops default to the path and take `selected_only` to switch to the layer (`RunScript._target`, which refuses when nothing is selected). `list_layers`/`feature_count`/`describe_layer` report `selected` and `definition_query` so the engine can tell which the user means.
 - Result shaping is for a language model: optional keys are omitted rather than emitted as null/false, `run_python_*` drops empty stdout/result/error, and tracebacks are trimmed to the generated code's frames (`RunScript._format_error`) — every character comes back into the engine's context.
 - Three things must agree: `McpTools` (catalog + arg names), `AppStateOps.Handlers`, and RunScript's `OPS` (+ the arguments each handler reads). `tests/check_tool_catalogs.py` checks the names; the argument names are still checked by hand.
@@ -71,12 +71,12 @@ Data flow of one live-project tool call:
 ### Rendering (`UI/`)
 Engine emits Markdown → `MarkdownToHtml` (Markdig: pipe tables, autolinks, strikethrough — deliberately *not* `UseAdvancedExtensions()`, so it never emits tags the presenter can't render) → `HtmlPresenter` renders the HTML subset as themed native WPF (headings, lists incl. nested, tables with shaded header row, blockquote, hr, links, code). Two hard-won invariants:
 - `MarkdownToHtml.Convert` first **unwraps ` ```markdown `/` ```md ` fences** — the engine sometimes wraps its answer (tables especially) in one, which would otherwise render as a raw-pipe code block. Real code fences pass through.
-- `HtmlPresenter` must tolerate malformed/half-streamed HTML (it re-renders on every streaming update), and any tag Markdig can emit needs a parser case — if you add a Markdig extension, extend the presenter to match.
+- `HtmlPresenter` must tolerate malformed HTML (the engine's Markdown is not always well-formed), and any tag Markdig can emit needs a parser case — if you add a Markdig extension, extend the presenter to match.
 
 Tool-call cards (generated code + results) are toggled by `ShowToolOutputs`. A thin indeterminate `ProgressBar` under the status bar shows while `IsTurnActive` (pure XAML in `ChatDockPaneView.xaml`; both `IsIndeterminate` and `Visibility` are bound so the marquee storyboard doesn't run while hidden, and its `Foreground` is an Esri theme brush so it follows both themes).
 
 ## Filesystem locations (resolved in `Module1.AppPaths`)
-- **Workspace** (engine cwd): `Documents\ArcGIS\ClaudeWorkspace\` — holds the seeded `CLAUDE.md` + `reference\*.md` and the generated `.mcp.json`. Uses `MyDocuments` (not `%USERPROFILE%\Documents`) so redirected Documents (OneDrive/Parallels) resolves.
+- **Workspace** (engine cwd): `Documents\ArcGIS\ClaudeWorkspace\` — holds the seeded `CLAUDE.md` + `reference\*.md` and the generated `.mcp.<pid>.json`. Uses `MyDocuments` (not `%USERPROFILE%\Documents`) so redirected Documents (OneDrive/Parallels) resolves.
 - **Bridge diagnostics**: `%USERPROFILE%\.arcgis_claude\bridge.log`.
 
 ## Two different CLAUDE.md files — don't confuse them
