@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProCowork in ArcGIS Pro: Technical Documentation</title>
+<style>
+  :root { color-scheme: light dark; --fg:#1b1b1b; --bg:#fff; --muted:#5a5a5a; --line:#ccc; --code:#f3f3f3; --warn:#fff4e5; --warnline:#d97a00; --caut:#eef4ff; --cautline:#3b6fd8; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e6e6e6; --bg:#161616; --muted:#a8a8a8; --line:#444; --code:#242424; --warn:#3a2a10; --warnline:#e09a3a; --caut:#18243a; --cautline:#6b9bff; } }
+  body { max-width: 900px; margin: 2rem auto; padding: 0 1rem; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); }
+  h1 { margin-bottom: .2rem; } h2 { margin-top: 2.4rem; border-bottom: 1px solid var(--line); padding-bottom: .2rem; } h3 { margin-top: 1.6rem; }
+  code, pre { font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; font-size: .9em; }
+  code { background: var(--code); padding: 0 .25em; border-radius: 3px; }
+  pre { background: var(--code); padding: .8rem; overflow-x: auto; border-radius: 4px; } pre code { padding: 0; background: none; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; } th, td { border: 1px solid var(--line); padding: .35rem .5rem; text-align: left; vertical-align: top; } th { background: var(--code); }
+  .warning, .caution { padding: .6rem .8rem; border-left: 4px solid; border-radius: 3px; }
+  .warning { background: var(--warn); border-color: var(--warnline); } .caution { background: var(--caut); border-color: var(--cautline); }
+  .meta { color: var(--muted); font-size: .9em; } figure { margin: 1rem 0; } figcaption { color: var(--muted); font-size: .9em; }
+  nav ol { columns: 2; } svg text { fill: currentColor; font: 13px system-ui, sans-serif; } svg .box { fill: none; stroke: currentColor; } svg .proc { fill: none; stroke: currentColor; stroke-dasharray: 5 4; opacity: .7; }
+</style>
+</head>
+<body>
+
+<h1>ProCowork in ArcGIS Pro</h1>
+<p class="meta">Add-in version 0.2.2. Supported ArcGIS Pro: 3.7 and 3.8. Last updated: 2026-11-29.</p>
+
+<nav>
+<h2 id="contents">Contents</h2>
+<ol>
+  <li><a href="#overview">Overview</a></li>
+  <li><a href="#architecture">Architecture</a></li>
+  <li><a href="#requirements">Requirements</a></li>
+  <li><a href="#installation">Installation</a></li>
+  <li><a href="#configuration">Configuration</a></li>
+  <li><a href="#usage">Usage</a></li>
+  <li><a href="#tools">Bridge tool reference</a></li>
+  <li><a href="#safety">Safety</a></li>
+  <li><a href="#results">Verified results</a></li>
+  <li><a href="#troubleshooting">Troubleshooting</a></li>
+  <li><a href="#limitations">Limitations and next steps</a></li>
+  <li><a href="#reference">File and path reference</a></li>
+</ol>
+</nav>
+
+<p class="warning"><strong>Warning:</strong> Back up your project before you use the add-in. By default, generated code runs on the open project with no approval prompt. Data loss or corruption can occur.</p>
+<p>This is an experimental project. It is not an Esri product. Esri does not support, endorse, or review it.</p>
+
+<!-- ============================================================ -->
+<h2 id="overview">1. Overview</h2>
+<p>ProCowork is an ArcGIS Pro <dfn>add-in</dfn> (a plug-in package, file type <code>.esriAddinX</code>). It adds a dockable chat panel to Pro.</p>
+<p>You type a request in the panel. Claude writes Python/ArcPy and runs it on your live, open project. The panel shows the answer, and optionally the generated code and its results.</p>
+<p>The add-in runs the <dfn>Claude Code engine</dfn> (the <code>claude</code> command-line program) as a headless child process. The engine uses your own Claude Code login: a Pro/Max subscription, an OAuth token, or an API key. The add-in contains no hard-coded key.</p>
+<p>Claude can do these tasks on the live project:</p>
+<ul>
+  <li>Read layers, fields, selections, and definition queries.</li>
+  <li>Add and calculate fields.</li>
+  <li>Edit attribute values.</li>
+  <li>Run geoprocessing tools.</li>
+  <li>Change symbology, labels, the map view, and layouts.</li>
+</ul>
+
+<figure>
+  <img src="screenshot.png" width="800" style="max-width:100%;height:auto"
+       alt="ArcGIS Pro with the ProCowork pane open. A prompt asks for water main lengths by material. Claude answers with a summary table, and the Water_Main layer on the map is symbolized by material.">
+  <figcaption>Figure 1. One prompt, one turn. Claude reads the live layer, calculates geodesic lengths by material, returns a table, and changes the layer symbology (Naperville water sample data).</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="architecture">2. Architecture</h2>
+<p>All parts run on the local computer. There are two processes:</p>
+<ol>
+  <li><strong>The add-in</strong>, inside the ArcGIS Pro process. It holds the WPF chat panel and the <dfn>bridge</dfn> (<code>BridgeService</code>), a local MCP server that touches the live project.</li>
+  <li><strong>The Claude Code engine</strong>, a child process. The add-in starts one engine per chat session.</li>
+</ol>
+
+<figure>
+<svg viewBox="0 0 760 430" width="760" style="max-width:100%;height:auto" role="img" aria-label="Data flow: chat panel to engine, engine to bridge over HTTP loopback, bridge to AppStateOps for reads or ScriptRunner and RunScript.pyt for writes, both to the live project.">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+  <rect class="proc" x="10" y="10" width="740" height="410" rx="8"/>
+  <text x="20" y="30">ArcGIS Pro process (add-in, in-process)</text>
+  <rect class="proc" x="470" y="45" width="270" height="95" rx="8"/>
+  <text x="480" y="63">Child process</text>
+  <rect class="box" x="40" y="70" width="240" height="50" rx="5"/>
+  <text x="56" y="92">Chat panel (WPF dock pane)</text><text x="56" y="110">ChatDockPaneViewModel</text>
+  <rect class="box" x="490" y="75" width="230" height="50" rx="5"/>
+  <text x="506" y="97">Claude Code engine</text><text x="506" y="115">claude -p (stream-json)</text>
+  <line x1="280" y1="88" x2="488" y2="88" stroke="currentColor" marker-end="url(#a)"/>
+  <line x1="490" y1="110" x2="282" y2="110" stroke="currentColor" marker-end="url(#a)"/>
+  <text x="300" y="82">stdin: user turns</text><text x="300" y="126">stdout: JSON events</text>
+  <rect class="box" x="250" y="190" width="260" height="55" rx="5"/>
+  <text x="266" y="212">BridgeService (MCP server)</text><text x="266" y="230">127.0.0.1:&lt;port&gt;/mcp, serial</text>
+  <line x1="605" y1="125" x2="470" y2="188" stroke="currentColor" marker-end="url(#a)"/>
+  <text x="560" y="165">HTTP POST + Bearer token</text>
+  <rect class="box" x="40" y="290" width="270" height="55" rx="5"/>
+  <text x="56" y="312">Reads: AppStateOps</text><text x="56" y="330">.NET SDK, CIM thread, no ArcPy</text>
+  <rect class="box" x="400" y="290" width="320" height="55" rx="5"/>
+  <text x="416" y="312">Writes: ScriptRunner → RunScript.pyt</text><text x="416" y="330">one fresh GP tool per call, ArcPy</text>
+  <line x1="330" y1="245" x2="200" y2="288" stroke="currentColor" marker-end="url(#a)"/>
+  <line x1="430" y1="245" x2="540" y2="288" stroke="currentColor" marker-end="url(#a)"/>
+  <rect class="box" x="230" y="375" width="300" height="35" rx="5"/>
+  <text x="300" y="397">Live project and map</text>
+  <line x1="175" y1="345" x2="300" y2="373" stroke="currentColor" marker-end="url(#a)"/>
+  <line x1="560" y1="345" x2="460" y2="373" stroke="currentColor" marker-end="url(#a)"/>
+</svg>
+<figcaption>Figure 2. Data flow of one live-project tool call. Results go back up the same path to the panel.</figcaption>
+</figure>
+
+<h3 id="why-bridge">2.1 Why a bridge</h3>
+<p><code>arcpy.mp.ArcGISProject("CURRENT")</code> resolves only inside Pro's own Python, on the foreground geoprocessing (GP) thread. A long-lived Python daemon in Pro can go stale. So a persistent C# bridge owns the session. For each request, the bridge does one of two things:</p>
+<ul>
+  <li>For a read, it answers from the ArcGIS Pro .NET SDK.</li>
+  <li>For a write, it starts one fresh ArcPy GP tool (<code>RunScript.pyt\RunScript</code>).</li>
+</ul>
+<p>No Python process outlives its request.</p>
+
+<h3 id="lifecycle">2.2 Ownership and lifecycle</h3>
+<table>
+  <tr><th>Component</th><th>Owner</th><th>Lifetime</th></tr>
+  <tr><td><code>BridgeService</code></td><td><code>Module1</code> (<code>autoLoad="true"</code>)</td><td>The whole Pro session. It starts first, to get its port. There is no start or stop button.</td></tr>
+  <tr><td><code>.mcp.&lt;pid&gt;.json</code></td><td><code>Module1</code> / <code>AppPaths</code></td><td>Written at each Pro start (new port and token). Deleted at Pro shutdown.</td></tr>
+  <tr><td>Claude engine (<code>ClaudeCodeProcess</code>)</td><td><code>ChatDockPaneViewModel</code></td><td>One per chat session. Started again if it stops. Stopped before the bridge at Pro shutdown.</td></tr>
+</table>
+
+<h3 id="protocol">2.3 Bridge protocol</h3>
+<ul>
+  <li>Transport: MCP streamable HTTP. Stateless <code>POST /mcp</code> with a JSON-RPC 2.0 body. One <code>application/json</code> response. No SSE, no session ID.</li>
+  <li>Address: <code>127.0.0.1</code> only, on an ephemeral port that the OS selects at startup.</li>
+  <li>Server: a raw <code>TcpListener</code> with minimal HTTP/1.1. <code>HttpListener</code> is not used: HTTP.sys URL ACLs block a non-admin bind to <code>127.0.0.1</code>, and it cannot bind port 0.</li>
+  <li>Authentication: a 32-byte random token, hex-encoded, new each session. Each request must send <code>Authorization: Bearer &lt;token&gt;</code>. Other requests get HTTP 401.</li>
+  <li>Limits: request headers 16 KiB, request body 4 MiB.</li>
+  <li>Concurrency: one <code>tools/call</code> at a time (a <code>SemaphoreSlim(1,1)</code> gate). This prevents GP re-entrancy. <code>initialize</code>, <code>tools/list</code>, and <code>ping</code> answer outside the gate.</li>
+  <li>MCP server name: <code>arcgis_bridge</code>.</li>
+</ul>
+<p>The generated <code>.mcp.&lt;pid&gt;.json</code> has this form:</p>
+<pre><code>{
+  "mcpServers": {
+    "arcgis_bridge": {
+      "type": "http",
+      "url": "http://127.0.0.1:&lt;port&gt;/mcp",
+      "headers": { "Authorization": "Bearer &lt;token&gt;" },
+      "timeout": 320000
+    }
+  }
+}</code></pre>
+<p>The engine runs with <code>--strict-mcp-config</code>. A second Pro window writes its own file, so an engine can never connect to the wrong project.</p>
+
+<h3 id="read-write">2.4 Read path and write path</h3>
+<table>
+  <tr><th>Path</th><th>Tools</th><th>How it runs</th></tr>
+  <tr><td>Read</td><td><code>list_layers</code>, <code>get_field_list</code>, <code>describe_layer</code>, <code>feature_count</code>, <code>select_by_attribute</code>, <code>zoom_to_layer</code>, <code>ping</code></td><td><code>AppStateOps</code> on Pro's CIM thread, through the .NET SDK. No ArcPy, no <code>"CURRENT"</code>. Works with no project open.</td></tr>
+  <tr><td>Write</td><td><code>run_python_current</code>, <code>run_python_file</code>, <code>add_field</code>, <code>calc_field</code>, <code>update_field</code>, <code>search_cursor</code>, <code>run_geoprocessing</code></td><td><code>ScriptRunner</code> runs <code>RunScript.pyt\RunScript</code> as a fresh foreground GP tool, with <code>GPThread | RefreshProjectItems</code>. The call stays out of the user's GP history. New datasets show in the Catalog pane.</td></tr>
+</table>
+<p>On the write path, the request JSON is the tool's input <code>GPString</code>. The result JSON is a derived <code>GPString</code>, read from <code>IGPResult.ReturnValue</code>. There is no file polling and no IPC spool.</p>
+
+<h3 id="path-layer">2.5 Path or layer</h3>
+<p>This rule controls which rows a tool changes:</p>
+<ul>
+  <li>A <dfn>data-source path</dfn> (the <code>source</code> value from <code>list_layers</code>) is the whole dataset.</li>
+  <li>A <dfn>live layer</dfn> is the user's view. ArcPy cursors and GP tools that get a layer use its selection and definition query.</li>
+</ul>
+<p>The data tools use the path by default. Set <code>selected_only</code> to use the layer. If <code>selected_only</code> is set and nothing is selected, the tool refuses. <code>tests/test_layer_or_path.py</code> pins this rule.</p>
+
+<h3 id="timeouts">2.6 Timeouts</h3>
+<p>The values are defined once, in <code>Bridge/BridgeTimeouts.cs</code>. Each value must be larger than the one before it.</p>
+<table>
+  <tr><th>Order</th><th>Timeout</th><th>Value</th><th>Where it applies</th></tr>
+  <tr><td>1</td><td><code>GpCall</code></td><td>290 s</td><td><code>ScriptRunner</code> cancels the GP tool and returns a clean "timed out" message.</td></tr>
+  <tr><td>2</td><td><code>McpRequestMs</code></td><td>320 000 ms (GpCall + 30 s)</td><td>Engine per-request timeout, written to <code>.mcp.&lt;pid&gt;.json</code>.</td></tr>
+  <tr><td>3</td><td><code>EngineIdleMs</code></td><td>600 000 ms (10 min)</td><td>Engine MCP idle abort, set as <code>CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT</code>. Covers one queued call plus one running call.</td></tr>
+</table>
+<p class="caution"><strong>Caution:</strong> The GP framework applies a cancel only when the tool yields. A hung first call can run longer than 290 s.</p>
+
+<h3 id="engine">2.7 Engine wiring</h3>
+<p><code>ClaudeCodeProcess</code> starts the engine with these arguments:</p>
+<pre><code>claude -p --output-format stream-json --input-format stream-json --verbose ^
+  --mcp-config "&lt;workspace&gt;\.mcp.&lt;pid&gt;.json" --strict-mcp-config ^
+  --permission-mode bypassPermissions --model &lt;model&gt;</code></pre>
+<ul>
+  <li>The working directory is the workspace (<code>Documents\ArcGIS\ClaudeWorkspace\</code>).</li>
+  <li>If <code>claude</code> is a <code>.cmd</code> or <code>.bat</code> shim, the add-in runs it through <code>cmd.exe /s /c</code>.</li>
+  <li>stdin carries user turns as stream-json, in BOM-free UTF-8. stdout carries one JSON event per line.</li>
+  <li><code>StreamJsonReader</code> parses the events. <code>ChatDockPaneViewModel.HandleEvent</code> maps <code>system/init</code>, <code>assistant</code>, <code>user</code> (tool results), and <code>result</code> to view models.</li>
+</ul>
+
+<h3 id="rendering">2.8 Rendering</h3>
+<ol>
+  <li>The engine sends Markdown.</li>
+  <li><code>MarkdownToHtml</code> removes a wrapping <code>```markdown</code> or <code>```md</code> fence, if present.</li>
+  <li>Markdig converts the Markdown to HTML. Only pipe tables, autolinks, and strikethrough are on.</li>
+  <li><code>HtmlPresenter</code> draws that HTML subset as themed native WPF: headings, nested lists, tables, block quotes, rules, links, and code.</li>
+</ol>
+<p><code>HtmlPresenter</code> accepts malformed HTML. If you add a Markdig extension, add a matching parser case to the presenter.</p>
+
+<!-- ============================================================ -->
+<h2 id="requirements">3. Requirements</h2>
+<h3 id="req-run">3.1 To run the add-in</h3>
+<table>
+  <tr><th>Item</th><th>Requirement</th></tr>
+  <tr><td>Operating system</td><td>Windows</td></tr>
+  <tr><td>ArcGIS Pro</td><td>3.7 or 3.8. Version 3.6 and earlier are not supported.</td></tr>
+  <tr><td>Claude Code</td><td>Installed, with a completed login (<code>claude</code>, then <code>/login</code>), or an OAuth token or API key.</td></tr>
+  <tr><td>Data</td><td>A Pro project with layers.</td></tr>
+</table>
+<h3 id="req-build">3.2 To build the add-in</h3>
+<table>
+  <tr><th>Item</th><th>Requirement</th></tr>
+  <tr><td>ArcGIS Pro SDK for .NET</td><td>Installed in Visual Studio</td></tr>
+  <tr><td>Visual Studio</td><td>2022 or newer (full-framework MSBuild)</td></tr>
+  <tr><td>.NET SDK</td><td>.NET 10, with <code>dotnet</code> on <code>PATH</code></td></tr>
+  <tr><td>Target framework</td><td><code>net10.0-windows</code>, x64</td></tr>
+  <tr><td>NuGet: <code>Esri.ArcGISPro.Extensions30</code></td><td><code>3.7.*</code>, <code>ExcludeAssets=runtime</code></td></tr>
+  <tr><td>NuGet: <code>Newtonsoft.Json</code></td><td><code>13.0.3</code>, <code>ExcludeAssets=runtime</code></td></tr>
+  <tr><td>NuGet: <code>Markdig</code></td><td><code>1.3.2</code>, copied into the add-in</td></tr>
+  <tr><td>Python (checks only)</td><td>Any Python 3. No ArcPy needed.</td></tr>
+</table>
+<p class="caution"><strong>Caution:</strong> Keep the Esri SDK reference at <code>3.7.*</code>, also on a 3.8 computer. A newer SDK drops Pro 3.7 support.</p>
+
+<!-- ============================================================ -->
+<h2 id="installation">4. Installation</h2>
+<h3 id="build-vs">4.1 Build in Visual Studio</h3>
+<ol>
+  <li>Open <code>ArcGISClaude.sln</code> in Visual Studio.</li>
+  <li>Set the configuration to <strong>Release</strong>.</li>
+  <li>Set the platform to <strong>x64</strong>.</li>
+  <li>Build the solution.</li>
+</ol>
+<p>The build makes <code>src\ArcGISClaude\bin\x64\Release\ArcGISClaude.esriAddinX</code>. The <code>DeployAddinToProFolder</code> target copies it to <code>Documents\ArcGIS\AddIns\ArcGISPro\</code>. If the <code>{8E5C8B9A-2F4D-4C9E-9A1B-7C2E0D6F1A02}</code> subfolder holds an earlier copy, the target uses that subfolder. Only one copy remains. The target reads the real Documents path from the registry, so OneDrive and Parallels redirection work.</p>
+<p class="caution"><strong>Caution:</strong> Each build replaces the installed add-in.</p>
+
+<h3 id="build-cli">4.2 Build from the command line</h3>
+<p class="warning"><strong>Warning:</strong> Do not use <code>dotnet build</code>. It compiles, but it cannot run the Esri packaging task (<code>CodeTaskFactory</code>), so it makes no <code>.esriAddinX</code>.</p>
+<pre><code>$msb = "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\amd64\MSBuild.exe"
+$env:PATH = "$env:ProgramFiles\dotnet;$env:PATH"
+&amp; $msb .\src\ArcGISClaude\ArcGISClaude.csproj -restore -t:Rebuild -p:Configuration=Release -p:Platform=x64</code></pre>
+<p>Full-framework MSBuild rejects <code>-c</code>. Use <code>-p:Configuration=</code>. The log shows <code>Deployed add-in to &lt;folder&gt;</code>.</p>
+
+<h3 id="install-file">4.3 Install a built package</h3>
+<ol>
+  <li>Close ArcGIS Pro.</li>
+  <li>Double-click <code>ArcGISClaude.esriAddinX</code>.</li>
+  <li>Start ArcGIS Pro.</li>
+</ol>
+<p>The ribbon shows the <strong>ProCowork</strong> tab.</p>
+
+<h3 id="checks">4.4 Run the automated checks</h3>
+<p>Run these checks before you change a tool. They are plain Python and need no ArcPy.</p>
+<pre><code>python tests\check_tool_catalogs.py
+python tests\test_layer_or_path.py
+python -c "import ast; ast.parse(open('src/ArcGISClaude/Python/RunScript.pyt').read()); print('parses OK')"</code></pre>
+<p>Expected output:</p>
+<pre><code>ok: 14 tools, 7 C# reads, 7 ArcPy ops
+ok: path-vs-layer rule
+parses OK</code></pre>
+
+<h3 id="version">4.5 Change the version</h3>
+<p>The version is in two places. Set both to the same value:</p>
+<ol>
+  <li><code>&lt;Version&gt;</code> in <code>src/ArcGISClaude/ArcGISClaude.csproj</code>. The bridge also reports this value as its MCP server version.</li>
+  <li><code>version=</code> on <code>&lt;AddInInfo&gt;</code> in <code>src/ArcGISClaude/Config.daml</code>.</li>
+</ol>
+<p>Do not change <code>desktopVersion</code>. It is the minimum Pro version.</p>
+
+<!-- ============================================================ -->
+<h2 id="configuration">5. Configuration</h2>
+<p>Open <strong>Project ▸ Options ▸ ProCowork</strong> (Application group). The add-in stores the settings in <code>%APPDATA%\ArcGISClaude\auth.json</code>. It encrypts the token or API key with Windows DPAPI (CurrentUser scope).</p>
+<table>
+  <tr><th>Setting (UI label)</th><th>JSON key</th><th>Type</th><th>Default</th><th>Effect</th></tr>
+  <tr><td>Sign-in method</td><td><code>authMode</code></td><td><code>Subscription</code> | <code>OAuthToken</code> | <code>ApiKey</code></td><td><code>Subscription</code></td><td>Sets how the engine signs in. See <a href="#auth">5.1</a>.</td></tr>
+  <tr><td>Token / API key</td><td><code>secret</code></td><td>string, DPAPI-encrypted</td><td>empty</td><td>The OAuth token or API key for the selected method. Empty for Subscription.</td></tr>
+  <tr><td>Model</td><td><code>model</code></td><td>string</td><td><code>claude-opus-5-5</code></td><td>Sent as <code>--model</code>. Empty means Claude Code's default. Allowed characters: <code>A-Z a-z 0-9 . _ - [ ]</code>.</td></tr>
+  <tr><td>Path to 'claude'</td><td><code>claudePath</code></td><td>string</td><td>empty</td><td>Explicit path to the engine. If empty, the add-in searches for it (see <a href="#locator">5.2</a>).</td></tr>
+  <tr><td>Max rows per search_cursor call</td><td><code>searchRowLimit</code></td><td>integer (rows)</td><td>10000</td><td>Row cap when a <code>search_cursor</code> call has no <code>limit</code>.</td></tr>
+  <tr><td>Max characters per tool result</td><td><code>maxResultChars</code></td><td>integer (characters)</td><td>5000</td><td>Longer results are cut. A marker tells Claude to narrow the query.</td></tr>
+</table>
+<p>The Model drop-down lists <code>claude-opus-5-5</code>, <code>claude-sonnet-5-5</code>, <code>claude-haiku-5-5</code>, and <code>claude-fable-5-2</code>. You can also type another model ID. Older saved IDs are mapped at load: <code>claude-opus-4-8</code> → <code>claude-opus-5-5</code>, <code>claude-sonnet-5</code> → <code>claude-sonnet-5-5</code>, <code>claude-fable-5</code> → <code>claude-fable-5-2</code>.</p>
+<p>Click <strong>Check</strong> to test the configuration. The result shows below the button.</p>
+
+<h3 id="auth">5.1 Authentication modes</h3>
+<p><code>AuthResolver.Apply</code> sets the engine environment. In all modes it removes <code>ANTHROPIC_AUTH_TOKEN</code> and <code>CLAUDE_CODE_OAUTH_TOKEN</code>.</p>
+<table>
+  <tr><th>Mode</th><th>Environment change</th><th>Billing</th></tr>
+  <tr><td>Claude subscription (Pro/Max login)</td><td>Removes <code>ANTHROPIC_API_KEY</code>. Uses the stored Claude Code login.</td><td>Subscription (Agent SDK credit)</td></tr>
+  <tr><td>OAuth token</td><td>Removes <code>ANTHROPIC_API_KEY</code>. Sets <code>CLAUDE_CODE_OAUTH_TOKEN</code> to the stored token (from <code>claude setup-token</code>).</td><td>Subscription</td></tr>
+  <tr><td>API key</td><td>Sets <code>ANTHROPIC_API_KEY</code> to the stored key. If no key is stored, an existing environment key stays.</td><td>Per token</td></tr>
+</table>
+<p class="caution"><strong>Caution:</strong> Do not distribute this add-in for other people to run on their subscriptions. Anthropic's terms do not permit it. Use API keys, Console, or Team authentication for that.</p>
+
+<h3 id="locator">5.2 How the add-in finds <code>claude</code></h3>
+<p><code>ClaudeLocator.Find</code> examines these locations, in this order. It caches the first match for the Pro session.</p>
+<ol>
+  <li>The <strong>Path to 'claude'</strong> setting, if the file exists.</li>
+  <li>The output of <code>where claude</code>. Only <code>.exe</code>, <code>.cmd</code>, or <code>.bat</code> matches count (3 s limit).</li>
+  <li><code>%APPDATA%\npm\claude.cmd</code></li>
+  <li><code>%USERPROFILE%\.local\bin\claude.exe</code></li>
+  <li><code>%LOCALAPPDATA%\Programs\claude\claude.exe</code></li>
+</ol>
+
+<h3 id="approval">5.3 Add an approval step</h3>
+<p>The engine permission mode is <code>bypassPermissions</code>. There is no UI setting for it. To add approval prompts, change <code>PermissionMode</code> in <code>src/ArcGISClaude/Engine/EngineSettings.cs</code> to <code>acceptEdits</code> (with an allow-list) or <code>default</code>, then build again.</p>
+
+<!-- ============================================================ -->
+<h2 id="usage">6. Usage</h2>
+<h3 id="first-run">6.1 First run</h3>
+<ol>
+  <li>Log in to Claude Code once: run <code>claude</code>, then <code>/login</code>.</li>
+  <li>Start ArcGIS Pro.</li>
+  <li>Open a project.</li>
+  <li>Open the <strong>ProCowork</strong> ribbon tab.</li>
+  <li>Click <strong>Chat</strong>.</li>
+  <li>Type a request.</li>
+  <li>Press <kbd>Enter</kbd> or click <strong>Send</strong>.</li>
+</ol>
+<p>The status bar shows the model and the sign-in method. A thin progress strip moves while Claude works. Click <strong>Stop</strong> to stop the current turn.</p>
+<p>The bridge starts with the add-in. You do not start it.</p>
+
+<h3 id="examples">6.2 Example requests</h3>
+<ul>
+  <li>"List the layers in the current map."</li>
+  <li>"Add a DOUBLE field POP_DEN to Parcels and set it to POP / AREASQMI."</li>
+  <li>"Select parcels where POP_DEN &gt; 5000 and zoom to them."</li>
+  <li>"Give me the 5 highest POP_DEN parcels."</li>
+  <li>"Set ZONE to 'R' for the parcels I have selected." (Only the selection changes.)</li>
+  <li>"Buffer Roads by 100 meters and add the result to the map."</li>
+  <li>"Symbolize Parcels by POP_DEN with 5 graduated classes and label them by NAME."</li>
+  <li>"Export the current layout to PDF in the project folder."</li>
+</ul>
+<p>To see the generated ArcPy and its output, select <strong>Show tool details</strong>. It is off by default.</p>
+
+<h3 id="assistant">6.3 Change the embedded assistant's instructions</h3>
+<p>The embedded Claude reads <code>src/ArcGISClaude/Workspace/CLAUDE.md</code>. It loads two recipe sheets when it needs them: <code>reference/mapping.md</code> (arcpy.mp, symbology, labels, layouts, CIM) and <code>reference/data.md</code> (cursors, editing, SQL, geometry, geoprocessing, rasters).</p>
+<ol>
+  <li>Edit the files in the repository, under <code>src/ArcGISClaude/Workspace/</code>.</li>
+  <li>Build and install the add-in.</li>
+  <li>Start ArcGIS Pro.</li>
+</ol>
+<p class="caution"><strong>Caution:</strong> Do not edit the copies in <code>Documents\ArcGIS\ClaudeWorkspace\</code>. At each Pro start, <code>Module1.EnsureWorkspace</code> replaces every template file that differs.</p>
+
+<!-- ============================================================ -->
+<h2 id="tools">7. Bridge tool reference</h2>
+<p>The catalog is one JSON literal in <code>src/ArcGISClaude/Bridge/McpTools.cs</code>. Three lists must agree: <code>McpTools</code>, <code>AppStateOps.Handlers</code>, and <code>OPS</code> in <code>RunScript.pyt</code>. <code>tests/check_tool_catalogs.py</code> checks the tool names. Examine argument names by hand.</p>
+<p>In the table, "map" is optional on all tools that take it. It defaults to the active map.</p>
+<table>
+  <tr><th>Tool</th><th>Path</th><th>Required arguments</th><th>Optional arguments</th><th>Result</th></tr>
+  <tr><td><code>run_python_current</code></td><td>Write</td><td><code>code</code></td><td>—</td><td>Runs Python in a fresh namespace. Injects <code>arcpy</code>, <code>aprx</code>, <code>m</code>, <code>proj()</code>, <code>active_map()</code>. Returns <code>result</code>, captured stdout, or a trimmed traceback.</td></tr>
+  <tr><td><code>run_python_file</code></td><td>Write</td><td><code>path</code></td><td>—</td><td>Same as <code>run_python_current</code>, for a <code>.py</code> file. Sets <code>__file__</code>.</td></tr>
+  <tr><td><code>list_layers</code></td><td>Read</td><td>—</td><td><code>map</code>, <code>include_counts</code></td><td>Layers and tables: name, type, visibility, group, <code>source</code>, <code>selected</code>, <code>definition_query</code>.</td></tr>
+  <tr><td><code>get_field_list</code></td><td>Read</td><td><code>layer</code></td><td><code>map</code></td><td>Field name and type, plus alias, length, domain, editable, nullable where they apply.</td></tr>
+  <tr><td><code>describe_layer</code></td><td>Read</td><td><code>layer</code></td><td><code>map</code></td><td>dataType, catalogPath, row count, workspaceType, OID and shape fields, shapeType, spatial reference (name, WKID, type, unit), extent, selection, definition query.</td></tr>
+  <tr><td><code>feature_count</code></td><td>Read</td><td><code>layer</code></td><td><code>map</code></td><td>Row count of the whole dataset, plus <code>selected</code>.</td></tr>
+  <tr><td><code>search_cursor</code></td><td>Write</td><td><code>layer</code>, <code>fields</code></td><td><code>map</code>, <code>where</code>, <code>order_by</code>, <code>limit</code>, <code>selected_only</code></td><td><code>{fields, rows, truncated}</code></td></tr>
+  <tr><td><code>select_by_attribute</code></td><td>Read</td><td><code>layer</code></td><td><code>where</code>, <code>map</code>, <code>selection_type</code></td><td>Selection count. Types: <code>NEW_SELECTION</code> (default), <code>ADD_TO_SELECTION</code>, <code>REMOVE_FROM_SELECTION</code>, <code>SUBSET_SELECTION</code>, <code>CLEAR_SELECTION</code>.</td></tr>
+  <tr><td><code>zoom_to_layer</code></td><td>Read</td><td><code>layer</code></td><td><code>map</code>, <code>selected_only</code></td><td>Zooms the active map view to the layer or its selection.</td></tr>
+  <tr><td><code>add_field</code></td><td>Write</td><td><code>layer</code>, <code>field_name</code>, <code>field_type</code></td><td><code>map</code>, <code>field_length</code>, <code>field_alias</code></td><td>Adds a field. An existing field gives a warning, not an error.</td></tr>
+  <tr><td><code>calc_field</code></td><td>Write</td><td><code>layer</code>, <code>field</code>, <code>expression</code></td><td><code>map</code>, <code>expression_type</code> (<code>PYTHON3</code> default, <code>ARCADE</code>, <code>SQL</code>), <code>code_block</code>, <code>field_type</code>, <code>selected_only</code></td><td>Runs Calculate Field. Makes the field if it does not exist.</td></tr>
+  <tr><td><code>update_field</code></td><td>Write</td><td><code>layer</code>, <code>field</code>, <code>value</code></td><td><code>map</code>, <code>where</code>, <code>selected_only</code></td><td>Sets one field to a constant in an edit session. Returns the number of rows changed.</td></tr>
+  <tr><td><code>run_geoprocessing</code></td><td>Write</td><td><code>tool</code></td><td><code>params</code>, <code>env</code>, <code>add_to_map</code></td><td>Runs one GP tool (for example <code>analysis.Buffer</code>). Returns GP messages and outputs.</td></tr>
+  <tr><td><code>ping</code></td><td>Read</td><td>—</td><td>—</td><td>Project path, default geodatabase, home folder, <code>maps</code>, <code>active_map</code>, license level, <code>unsaved_edits</code>.</td></tr>
+</table>
+<p>Results are shaped for a language model. Optional keys are left out instead of null or false. Tracebacks keep only the frames of the generated code. Each result is cut at the <strong>Max characters per tool result</strong> setting.</p>
+<p>Verified facts about Pro 3.7 Python that the tools use:</p>
+<ul>
+  <li>GP environments reset on each call. Each call is its own tool run.</li>
+  <li><code>m.addDataFromPath</code> fails on the <code>memory\</code> workspace. Use <code>MakeFeatureLayer</code> or <code>MakeTableView</code>, then <code>m.addLayer</code> or <code>m.addTable</code>.</li>
+  <li>Pro does not add nested GP outputs to the map.</li>
+  <li><code>os.getcwd()</code> is the project home folder, not the workspace.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="safety">8. Safety</h2>
+<p>Generated code runs at once, and some edits cannot be reversed. These controls apply:</p>
+<table>
+  <tr><th>Control</th><th>Where</th><th>Effect</th></tr>
+  <tr><td>Edit session in <code>update_field</code></td><td>Tool</td><td>If the update fails part-way, nothing changes. Versioned enterprise data accepts the edit. Feature services have no edit session: rows written before a failure stay written.</td></tr>
+  <tr><td><code>selected_only</code> refusal</td><td>Tool</td><td>If nothing is selected, the tool refuses. It does not change every row.</td></tr>
+  <tr><td><code>unsaved_edits</code> in <code>ping</code></td><td>Tool + instructions</td><td>Claude asks you to save or discard Pro's pending edits before it writes to the same workspace.</td></tr>
+  <tr><td>Edit sessions, backups, row counts</td><td>Workspace <code>CLAUDE.md</code></td><td>Claude wraps cursor edits in <code>arcpy.da.Editor</code>, copies data before a delete or overwrite, and states the row count before a delete.</td></tr>
+  <tr><td>Loopback + token</td><td>Bridge</td><td>Only a local client with the session token can call the bridge.</td></tr>
+  <tr><td>DPAPI</td><td>Options store</td><td>Tokens and API keys are encrypted at rest for the current Windows user.</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="results">9. Verified results</h2>
+<table>
+  <tr><th>Environment</th><th>Result</th></tr>
+  <tr><td>Pro 3.7.0, .NET SDK 10.0.301, VS 18 MSBuild</td><td>Builds. This is the development platform.</td></tr>
+  <tr><td>Pro 3.8.1, .NET SDK 10.0.402</td><td>Clean build. References to Pro assemblies resolve. ArcPy write path passes headless. The panel is not yet tested in the 3.8 UI.</td></tr>
+  <tr><td>Automated checks (this update, macOS, Python 3)</td><td><code>ok: 14 tools, 7 C# reads, 7 ArcPy ops</code>; <code>ok: path-vs-layer rule</code>; <code>RunScript.pyt</code> parses.</td></tr>
+</table>
+<p>Timing, from the project's troubleshooting notes: the first GP call after Pro starts can take a minute or more. Later calls take milliseconds. No benchmark data is in the repository.</p>
+
+<!-- ============================================================ -->
+<h2 id="troubleshooting">10. Troubleshooting</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>"claude not found"</td><td>Claude Code is not installed, or is not in a searched location.</td><td>Install Claude Code and log in. Or set <strong>Path to 'claude'</strong> in Options.</td></tr>
+  <tr><td>Live tools say the bridge is not responding.</td><td>Pro is still loading, or the add-in did not load.</td><td>Make sure the <strong>ProCowork</strong> tab is present. Try again. If the problem continues, examine <code>%USERPROFILE%\.arcgis_claude\bridge.log</code>.</td></tr>
+  <tr><td>Usage bills the API account, not the subscription.</td><td>An <code>ANTHROPIC_API_KEY</code> with higher precedence is set.</td><td>Select subscription mode, which removes the key. Make sure the status bar or <strong>Check</strong> shows the subscription.</td></tr>
+  <tr><td>Edits do not show.</td><td>A data write did not refresh the view.</td><td>Run the request again, or refresh the layer.</td></tr>
+  <tr><td>Every row changed, not the selection.</td><td>Claude used the data-source path, which is the whole dataset.</td><td>Say "the selected …". Claude then uses <code>selected_only</code> or the layer.</td></tr>
+  <tr><td>The first request after Pro starts is slow.</td><td>Pro initializes its Python toolbox on the first GP call.</td><td>Wait. Later calls are fast. The 290 s cap applies only after that first tool yields.</td></tr>
+  <tr><td>"No active map view"</td><td>A layout or the Catalog view is active.</td><td>Click a map tab, or name the map in the request. <code>ping</code> lists the maps.</td></tr>
+  <tr><td>Engine does not start: "not a valid model id"</td><td>The <strong>Model</strong> box holds characters a model ID cannot contain.</td><td>Select a model from the drop-down, or clear the box.</td></tr>
+  <tr><td>Build succeeds, add-in crashes at load.</td><td>A NuGet package that Pro does not ship is missing from the package.</td><td>Make sure <code>CopyLocalLockFileAssemblies</code> is <code>true</code>. Make sure the DLL is in the <code>.esriAddinX</code> under <code>Install/</code>.</td></tr>
+  <tr><td>Assembly load or binding conflicts.</td><td>The add-in ships its own copy of a Pro assembly.</td><td>Set <code>&lt;ExcludeAssets&gt;runtime&lt;/ExcludeAssets&gt;</code> on every package that Pro supplies.</td></tr>
+  <tr><td>No <code>.esriAddinX</code> after a build.</td><td>The build used <code>dotnet build</code>.</td><td>Use full-framework MSBuild (<a href="#build-cli">4.2</a>).</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="limitations">11. Limitations and next steps</h2>
+<ul>
+  <li>Windows and ArcGIS Pro only. The project does not build on macOS or Linux and does not run outside Pro.</li>
+  <li>Pro 3.7 and 3.8 only.</li>
+  <li>No approval gate by default. Code runs with no prompt.</li>
+  <li>No token-level streaming. Text shows per message.</li>
+  <li>One tool call at a time. A long GP run blocks the next call.</li>
+  <li>The 3.8 panel UI is not yet tested.</li>
+  <li>The ribbon icons are placeholders.</li>
+</ul>
+<p>Planned: token-level streaming, and an optional approval card.</p>
+
+<!-- ============================================================ -->
+<h2 id="reference">12. File and path reference</h2>
+<h3 id="repo-files">12.1 Repository</h3>
+<table>
+  <tr><th>Path</th><th>Purpose</th></tr>
+  <tr><td><code>ArcGISClaude.sln</code></td><td>Visual Studio solution</td></tr>
+  <tr><td><code>src/ArcGISClaude/ArcGISClaude.csproj</code></td><td>Project, version, package references, deploy target</td></tr>
+  <tr><td><code>src/ArcGISClaude/Config.daml</code></td><td>Ribbon tab, Chat button, dock pane, options page, add-in ID and version</td></tr>
+  <tr><td><code>src/ArcGISClaude/Module1.cs</code></td><td>Module and <code>AppPaths</code>: owns the bridge, seeds the workspace, writes <code>.mcp.&lt;pid&gt;.json</code></td></tr>
+  <tr><td><code>src/ArcGISClaude/Bridge/BridgeService.cs</code></td><td>Loopback MCP-over-HTTP server, dispatch, result clamp</td></tr>
+  <tr><td><code>src/ArcGISClaude/Bridge/McpTools.cs</code></td><td>Tool catalog (JSON literal)</td></tr>
+  <tr><td><code>src/ArcGISClaude/Bridge/AppStateOps.cs</code></td><td>Read tools through the .NET SDK</td></tr>
+  <tr><td><code>src/ArcGISClaude/Bridge/ScriptRunner.cs</code></td><td>Runs <code>RunScript.pyt</code> as a GP tool per call</td></tr>
+  <tr><td><code>src/ArcGISClaude/Bridge/BridgeTimeouts.cs</code></td><td>Timeout values</td></tr>
+  <tr><td><code>src/ArcGISClaude/Engine/</code></td><td><code>ClaudeCodeProcess</code>, <code>StreamJsonReader</code>, <code>AuthResolver</code>, <code>ClaudeLocator</code>, <code>EngineSettings</code></td></tr>
+  <tr><td><code>src/ArcGISClaude/UI/</code></td><td>Chat dock pane (view and view model), item templates, <code>MarkdownToHtml</code>, <code>HtmlPresenter</code></td></tr>
+  <tr><td><code>src/ArcGISClaude/Options/</code></td><td>Options page and <code>AuthSettingsStore</code> (DPAPI)</td></tr>
+  <tr><td><code>src/ArcGISClaude/Python/RunScript.pyt</code></td><td>ArcPy executor for the write path (<code>OPS</code> table)</td></tr>
+  <tr><td><code>src/ArcGISClaude/Workspace/</code></td><td>Embedded assistant instructions: <code>CLAUDE.md</code>, <code>reference/mapping.md</code>, <code>reference/data.md</code></td></tr>
+  <tr><td><code>tests/check_tool_catalogs.py</code></td><td>Checks that the three tool lists agree</td></tr>
+  <tr><td><code>tests/test_layer_or_path.py</code></td><td>Pins the path-or-layer rule, with a stub <code>arcpy</code></td></tr>
+</table>
+
+<h3 id="runtime-paths">12.2 Runtime</h3>
+<table>
+  <tr><th>Path</th><th>Contents</th></tr>
+  <tr><td><code>Documents\ArcGIS\AddIns\ArcGISPro\</code></td><td>Installed <code>ArcGISClaude.esriAddinX</code> (or in its add-in ID subfolder)</td></tr>
+  <tr><td><code>Documents\ArcGIS\ClaudeWorkspace\</code></td><td>Engine working directory: seeded <code>CLAUDE.md</code>, <code>reference\*.md</code>, <code>.mcp.&lt;pid&gt;.json</code>. Uses the redirected Documents folder if there is one.</td></tr>
+  <tr><td><code>%APPDATA%\ArcGISClaude\auth.json</code></td><td>Saved Options settings</td></tr>
+  <tr><td><code>%USERPROFILE%\.arcgis_claude\bridge.log</code></td><td>Bridge diagnostics</td></tr>
+</table>
+
+</body>
+</html>
