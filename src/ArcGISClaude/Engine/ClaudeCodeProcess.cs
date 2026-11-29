@@ -165,6 +165,9 @@ namespace ArcGISClaude.Engine
                        $" --mcp-config \"{_mcpConfigPath}\"";
             if (!string.IsNullOrEmpty(s.PermissionMode))
                 args += $" --permission-mode {s.PermissionMode}";
+            if (!EngineSettings.IsValidModelId(s.Model))
+                throw new InvalidOperationException(
+                    $"Model id '{s.Model}' is not a valid model id. Fix it on Options ▸ ProCowork.");
             if (!string.IsNullOrEmpty(s.Model))
                 args += $" --model {s.Model}";
             return args;
