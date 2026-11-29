@@ -29,6 +29,13 @@ namespace ArcGISClaude.Engine
         public string Model { get; set; } = "claude-opus-5-5";
 
         /// <summary>
+        /// The id goes onto the engine's command line, which runs through cmd.exe when
+        /// claude is a .cmd shim — so only characters a model id can contain are allowed.
+        /// </summary>
+        public static bool IsValidModelId(string id)
+            => string.IsNullOrEmpty(id) || System.Text.RegularExpressions.Regex.IsMatch(id, @"^[A-Za-z0-9._\-\[\]]+$");
+
+        /// <summary>
         /// Permission mode passed to the engine. "bypassPermissions" honours the
         /// "run automatically" choice (no prompts). Switch to "acceptEdits" +
         /// an allow-list, or "default", to reintroduce gating.

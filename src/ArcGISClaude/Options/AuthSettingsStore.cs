@@ -34,23 +34,20 @@ namespace ArcGISClaude.Options
             catch { /* ignore corrupt/missing settings */ }
         }
 
+        /// <summary>Throws on failure, so the Options page can tell the user.</summary>
         public static void Save(EngineSettings s)
         {
-            try
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+            var o = new JObject
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                var o = new JObject
-                {
-                    ["authMode"] = s.AuthMode.ToString(),
-                    ["model"] = s.Model,
-                    ["claudePath"] = s.ClaudeExecutablePath,
-                    ["secret"] = Protect(s.ActiveSecret),
-                    ["searchRowLimit"] = s.SearchRowLimit,
-                    ["maxResultChars"] = s.MaxResultChars,
-                };
-                File.WriteAllText(FilePath, o.ToString());
-            }
-            catch { /* best-effort */ }
+                ["authMode"] = s.AuthMode.ToString(),
+                ["model"] = s.Model,
+                ["claudePath"] = s.ClaudeExecutablePath,
+                ["secret"] = Protect(s.ActiveSecret),
+                ["searchRowLimit"] = s.SearchRowLimit,
+                ["maxResultChars"] = s.MaxResultChars,
+            };
+            File.WriteAllText(FilePath, o.ToString());
         }
 
         /// <summary>

@@ -6,11 +6,11 @@ An ArcGIS Pro **add-in** ("ProCowork in ArcGIS Pro") that embeds the Claude Code
 
 ## Build
 
-There is no test suite. This is a Windows/ArcGIS Pro SDK project — it does not build on macOS/Linux, and it does not run outside ArcGIS Pro.
+The only automated check is `python tests/check_tool_catalogs.py` (plain Python, no ArcPy): it fails when the three tool lists below disagree. This is a Windows/ArcGIS Pro SDK project — it does not build on macOS/Linux, and it does not run outside ArcGIS Pro.
 
 - **Must use full-framework MSBuild, not `dotnet build`.** `dotnet build` compiles but cannot run the Esri `.esriAddinX` packaging task (it uses `CodeTaskFactory`, unsupported by .NET-Core MSBuild), so no add-in is produced. Always **Release, x64**.
 - Requires: ArcGIS Pro SDK for .NET, Visual Studio 2022+, .NET 10 SDK, with `dotnet` on PATH (the SDK resolver needs it).
-- Build in VS (Release|x64) — Esri targets produce `src\ArcGISClaude\bin\x64\Release\ArcGISClaude.esriAddinX`, auto-register it with Pro, and the `DeployAddinToProFolder` target copies it to `Documents\ArcGIS\AddIns\ArcGISPro\` (handles OneDrive/Parallels Documents redirection).
+- Build in VS (Release|x64) — Esri targets produce `src\ArcGISClaude\bin\x64\Release\ArcGISClaude.esriAddinX`, auto-register it with Pro, and the `DeployAddinToProFolder` target copies it under `Documents\ArcGIS\AddIns\ArcGISPro\` (handles OneDrive/Parallels Documents redirection): into the `{add-in id}\` subfolder if `RegisterAddIn` installed there, else the folder itself, so only one copy exists. Building therefore replaces your installed add-in.
 - Command line (note: full-framework MSBuild rejects `dotnet`-style `-c` — use
   `-p:Configuration=`; `-restore` picks up new PackageReferences):
   ```powershell
@@ -23,13 +23,13 @@ There is no test suite. This is a Windows/ArcGIS Pro SDK project — it does not
   ```
 
 ### Version bump
-The add-in version lives in two places that must match: `<Version>` in `ArcGISClaude.csproj` (also what `BridgeService` reports as the MCP server version) and `version=` on `<AddInInfo>` in `Config.daml`. Bump both; `desktopVersion` is the *minimum* Pro and stays put.
+The add-in version lives in two places that must match: `<Version>` in `ArcGISClaude.csproj` (also what `BridgeService` reports as the MCP server version) and `version=` on `<AddInInfo>` in `Config.daml`. Bump both; `desktopVersion` is the *minimum* Pro, not part of the version bump.
 
-### Targeting a different Pro version
-`ArcGISClaude.csproj` targets **Pro 3.7** via `net10.0-windows` + `Esri.ArcGISPro.Extensions30` `3.7.*`. For Pro 3.6 use `net8.0-windows` + `3.6.*`; for 3.5 and earlier, `net6.0-windows`. (`Config.daml`'s `desktopVersion="3.6"` is the *minimum* and stays put.)
+### Supported Pro versions
+Only **Pro 3.7 and 3.8** are supported, by one build (both .NET 10): `ArcGISClaude.csproj` compiles `net10.0-windows` against `Esri.ArcGISPro.Extensions30` `3.7.*`, the oldest supported release, and `Config.daml` declares `desktopVersion="3.7"`. Keep the SDK at 3.7 even on a 3.8 machine, or 3.7 is dropped. Pro 3.6 and earlier are not supported: don't add fallback targets or instructions for them.
 
 ### Dependency rule
-All ArcGIS Pro assemblies and Newtonsoft.Json (pinned to Pro's `13.0.3`) use `<ExcludeAssets>runtime</ExcludeAssets>` — Pro provides them at runtime; shipping our own copies causes assembly-load/binding conflicts. Keep this on any new PackageReference that Pro already supplies.
+All ArcGIS Pro assemblies and Newtonsoft.Json (pinned to `13.0.3`, the oldest a supported Pro ships) use `<ExcludeAssets>runtime</ExcludeAssets>` — Pro provides them at runtime; shipping our own copies causes assembly-load/binding conflicts. Keep this on any new PackageReference that Pro already supplies.
 
 The flip side, for packages Pro does **not** ship (e.g. Markdig): the csproj sets `CopyLocalLockFileAssemblies=true` because .NET-SDK class libraries don't copy NuGet runtime assemblies to the output by default (they're resolved from the NuGet cache via `deps.json`) — but Pro loads the add-in from its deployed folder, where no such resolution exists. Without it the build "succeeds" and the add-in crashes at runtime. When adding such a package, verify its DLL lands inside the `.esriAddinX` (`Install/<name>.dll`).
 
@@ -60,7 +60,7 @@ Data flow of one live-project tool call:
 - **Everything else** (`run_python_*`, `add_field`, `calc_field`, `update_field`, `search_cursor`, `run_geoprocessing`) → `ScriptRunner` runs `RunScript.pyt\RunScript` as a **fresh foreground GP tool per call** (`GPExecuteToolFlags.GPThread | RefreshProjectItems`: kept out of the user's GP history, but new datasets show in the Catalog pane). Request JSON is the tool's input `GPString`; result JSON is a derived `GPString` read from `IGPResult.ReturnValue`, so this path uses no file polling, watcher, or IPC spool. 290 s timeout (just under the 320 s per-request timeout in `.mcp.json`) — note the GP framework only honours the cancel once the tool yields, so a hung first call can overrun it.
 - **Path vs layer is a semantic split, not just robustness.** A data-source path (from `list_layers`' `source`) is the whole dataset and needs no `CURRENT`; a live layer object is the user's view — arcpy cursors and GP tools given it honour the layer's selection and definition query. The curated data ops default to the path and take `selected_only` to switch to the layer (`RunScript._target`, which refuses when nothing is selected). `list_layers`/`feature_count`/`describe_layer` report `selected` and `definition_query` so the engine can tell which the user means.
 - Result shaping is for a language model: optional keys are omitted rather than emitted as null/false, `run_python_*` drops empty stdout/result/error, and tracebacks are trimmed to the generated code's frames (`RunScript._format_error`) — every character comes back into the engine's context.
-- Three things must agree by hand: `McpTools` (catalog + arg names), `AppStateOps.Handlers`, and RunScript's `OPS` (+ the arguments each handler reads). Nothing checks it at compile time.
+- Three things must agree: `McpTools` (catalog + arg names), `AppStateOps.Handlers`, and RunScript's `OPS` (+ the arguments each handler reads). `tests/check_tool_catalogs.py` checks the names; the argument names are still checked by hand.
 - Verified facts about the in-Pro Python that the workspace `CLAUDE.md` relies on (Pro 3.7): GP environments reset per call (each call is its own tool run); `m.addDataFromPath` fails on the `memory\` workspace (use `MakeFeatureLayer` + `m.addLayer` — `RunScript._add_dataset` does this for `add_to_map`); nested GP outputs are never auto-added to the map; `os.getcwd()` is the project home folder, not the workspace.
 
 ### Engine wiring (`Engine/`)
