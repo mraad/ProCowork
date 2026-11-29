@@ -43,7 +43,11 @@ namespace ArcGISClaude.Engine
                     foreach (var l in outp.Split('\n'))
                     {
                         var t = l.Trim();
-                        if (t.Length > 0 && File.Exists(t)) return _cached = t;
+                        // npm also installs an extensionless sh script `claude`, which
+                        // `where` lists first and Windows cannot start.
+                        var ext = Path.GetExtension(t).ToLowerInvariant();
+                        if (t.Length > 0 && (ext is ".exe" or ".cmd" or ".bat") && File.Exists(t))
+                            return _cached = t;
                     }
                 }
             }
