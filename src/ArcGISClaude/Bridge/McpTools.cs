@@ -32,7 +32,7 @@ namespace ArcGISClaude.Bridge
 [
   {
     "name": "run_python_current",
-    "description": "PRIMARY TOOL. Run Python/ArcPy inside ArcGIS Pro against the open project. Each call is a fresh namespace. Injected: `arcpy`; `aprx` (project or None); `m` (active map or None) — guard both before use; `proj()` / `active_map()` raise if no project. Do not call ArcGISProject('CURRENT'). Assign JSON-serializable data to `result`; print() is captured; an exception returns the traceback of your code. Geoprocessing outputs are NOT added to the map automatically (m.addDataFromPath; for memory\\ outputs, which it cannot add, m.addLayer(arcpy.management.MakeFeatureLayer(path, name).getOutput(0))). Inspect schema with list_layers/get_field_list first.",
+    "description": "PRIMARY TOOL. Run Python/ArcPy inside ArcGIS Pro against the open project. Each call is a fresh namespace. Injected: `arcpy`; `aprx` (project or None); `m` (active map or None) — guard both before use; `proj()` / `active_map()` raise if no project. Do not call ArcGISProject('CURRENT'). Assign JSON-serializable data to `result`; print() is captured; an exception returns the traceback of your code. Geoprocessing outputs are NOT added to the map automatically (m.addDataFromPath; for memory\\ outputs, which it cannot add: a feature class via m.addLayer(arcpy.management.MakeFeatureLayer(path, name).getOutput(0)), a table via m.addTable(arcpy.management.MakeTableView(path, name).getOutput(0))). Inspect schema with list_layers/get_field_list first.",
     "inputSchema": {
       "type": "object",
       "properties": {
