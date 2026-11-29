@@ -17,8 +17,8 @@ It runs the **Claude Code engine** headless behind a custom WPF panel, so it use
 Claude Code login (Pro/Max subscription, or an API key)** — no hard-coded key.
 
 > ⚠️ **Auto-run.** By design, generated code executes immediately on your open project
-> (no approval prompt). The code and its results are always shown. Keep unsaved work
-> backed up; see [Safety](#safety).
+> (no approval prompt). Tick **Show tool details** in the panel to see each call's code and
+> results; they are hidden by default. Keep unsaved work backed up; see [Safety](#safety).
 
 ![ProCowork inside ArcGIS Pro: a prompt in the dock pane, Claude's answer with a summary table, and the Water_Main layer re-symbolized by material on the live map](docs/screenshot.png)
 
@@ -83,15 +83,17 @@ add-in — there's no button to press and nothing to keep alive.
 
 ## Prerequisites
 
-- **Windows** + **ArcGIS Pro 3.7** (this project targets `net10.0-windows`, which Pro 3.7
-  runs on). For **Pro 3.6** use `net8.0-windows` + `Esri.ArcGISPro.Extensions30` `3.6.*`;
-  for 3.5 and earlier, `net6.0-windows` — edit `src/ArcGISClaude/ArcGISClaude.csproj`.
+- **Windows** + **ArcGIS Pro 3.7 or 3.8** (earlier releases are not supported). One build
+  serves both: it targets `net10.0-windows` and compiles against the 3.7 SDK.
 - **ArcGIS Pro SDK for .NET** + **Visual Studio 2022 (or newer)** + the **.NET 10 SDK**.
 - **Claude Code** installed and **logged in with your Pro/Max subscription**
   (`claude` then `/login`). No Anthropic API key required.
 - A project with some layers for testing.
 
-> Verified build: Pro **3.7.0**, .NET **10.0.301** SDK, VS 18 MSBuild.
+> Verified: built on Pro **3.7.0** (.NET **10.0.301** SDK, VS 18 MSBuild). On Pro
+> **3.8.1** (.NET 10.0.402 SDK) the build is clean, its references to Pro's assemblies
+> resolve, and the ArcPy write path passes headless; the panel has not yet been exercised
+> inside the 3.8 UI.
 
 ---
 
@@ -99,9 +101,9 @@ add-in — there's no button to press and nothing to keep alive.
 
 1. Open `ArcGISClaude.sln` in Visual Studio (with the ArcGIS Pro SDK installed).
 2. **Build** (Release, x64). The Esri build targets produce
-   `src\ArcGISClaude\bin\x64\Release\ArcGISClaude.esriAddinX` and **auto-register it with
-   Pro** (via `RegisterAddIn.exe`), so launching/debugging Pro picks it up. You can also
-   double-click the `.esriAddinX` to install it.
+   `src\ArcGISClaude\bin\x64\Release\ArcGISClaude.esriAddinX` and install it into
+   `Documents\ArcGIS\AddIns\ArcGISPro\` (one copy, replacing the installed version), so the
+   next Pro start picks it up. You can also double-click the `.esriAddinX` to install it.
 
 Command-line build (note: must use **full-framework MSBuild**, not `dotnet build`):
 
@@ -112,6 +114,13 @@ Command-line build (note: must use **full-framework MSBuild**, not `dotnet build
 $msb = "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\amd64\MSBuild.exe"
 $env:PATH = "$env:ProgramFiles\dotnet;$env:PATH"   # SDK resolver needs dotnet on PATH
 & $msb .\src\ArcGISClaude\ArcGISClaude.csproj -restore -t:Rebuild -p:Configuration=Release -p:Platform=x64
+```
+
+Before changing a tool, run the one automated check (plain Python, no ArcPy): it fails when
+the tool catalog and its C# / Python handlers disagree.
+
+```powershell
+python tests\check_tool_catalogs.py
 ```
 
 ---
@@ -140,8 +149,8 @@ uses model `claude-opus-5-5`; pick a different one from the **Model** dropdown o
 - "Symbolize Parcels by POP_DEN with 5 graduated classes and label them by NAME."
 - "Export the current layout to PDF in the project folder."
 
-You'll see Claude's generated ArcPy and its output inline, and the changes appear live in
-the project.
+Changes appear live in the project. Tick **Show tool details** to see Claude's generated
+ArcPy and its output inline.
 
 ---
 
@@ -167,7 +176,8 @@ Configure under **Options ▸ ProCowork**:
 Generated code runs automatically and some edits are irreversible. The bundled `CLAUDE.md`
 instructs Claude to use **edit sessions** (so a failure rolls back), **back up** layers
 before destructive ops, and **state row counts** before deletes. The tools themselves add
-two guards: a data tool asked for `selected_only` **refuses** when nothing is selected
+three guards: `update_field` runs in an edit session (a failure part-way changes nothing,
+and versioned enterprise data accepts the edit), a data tool asked for `selected_only` **refuses** when nothing is selected
 (rather than quietly hitting every row), and `ping` reports `unsaved_edits` so Claude
 asks you to save or discard Pro's own pending edits before ArcPy writes to the same
 workspace. To reintroduce an approval step, change `PermissionMode` in `EngineSettings`
@@ -198,7 +208,11 @@ supports a future approval card without rework.
   machinery on the first geoprocessing call, which can take a minute or more; later calls
   take milliseconds. The bridge's 5-minute cap only takes effect once that first tool yields.
 - **"No active map view"** — a layout or the Catalog view is active. Click a map tab, or
-  tell Claude which map to use (`ping` lists them).
+  tell Claude which map to use (`ping` lists them). Tools never guess another map: a
+  same-named layer there could be different data.
+- **The engine won't start: "not a valid model id"** — the **Model** box on
+  **Options ▸ ProCowork** holds characters a model id can't contain. Pick one from the
+  dropdown or clear it.
 
 ---
 
@@ -218,6 +232,8 @@ src/ArcGISClaude/
                               (authoritative; re-seeded to the user workspace when it changes)
   Workspace/reference/        on-demand ArcPy recipe sheets it points at (mapping.md, data.md)
   Images/                     ribbon icons (placeholders — replace with real art)
+tests/
+  check_tool_catalogs.py      tool catalog vs C# / Python handlers (plain Python)
 ```
 
 Runtime workspace (engine cwd): `%USERPROFILE%\Documents\ArcGIS\ClaudeWorkspace\` — holds
