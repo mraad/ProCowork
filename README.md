@@ -24,6 +24,10 @@ Claude Code login (Pro/Max subscription, or an API key)** — no hard-coded key.
 
 *One prompt, one turn: Claude reads the live layer, computes geodesic lengths by material, returns the table, and re-symbolizes the layer on the open map (Naperville water sample data).*
 
+Full technical documentation (architecture, every Options setting, the bridge tool
+reference, timeouts, troubleshooting) is in [`docs/index.html`](docs/index.html) — open it
+in a browser from a local clone.
+
 ---
 
 ## How it works
@@ -209,7 +213,7 @@ supports a future approval card without rework.
   selection count so it can tell. Ask for the layer explicitly if it picked the path.
 - **The first request after Pro starts is slow** — Pro initialises its Python toolbox
   machinery on the first geoprocessing call, which can take a minute or more; later calls
-  take milliseconds. The bridge's 5-minute cap only takes effect once that first tool yields.
+  take milliseconds. The bridge's 290-second cap only takes effect once that first tool yields.
 - **"No active map view"** — a layout or the Catalog view is active. Click a map tab, or
   tell Claude which map to use (`ping` lists them). Tools never guess another map: a
   same-named layer there could be different data.
