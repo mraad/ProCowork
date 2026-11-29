@@ -387,8 +387,17 @@ def _edit_session(src):
     if re.match(r"https?://", path, re.IGNORECASE):
         return contextlib.nullcontext()
     d = arcpy.Describe(path)
-    return arcpy.da.Editor(d.workspace.catalogPath,
-                           multiuser_mode=bool(getattr(d, "isVersioned", False)))
+    ws, versioned = d.workspace.catalogPath, bool(getattr(d, "isVersioned", False))
+    if versioned and not isinstance(src, str):
+        # A layer can be switched to another version than its connection file
+        # names; the session must open on the version the cursor writes to.
+        info = (getattr(src, "connectionProperties", None) or {}).get("connection_info") or {}
+        if info.get("version"):
+            try:
+                return arcpy.da.Editor(ws, multiuser_mode=True, version=info["version"])
+            except TypeError:
+                pass  # a Pro without Editor's version argument: the connection's version
+    return arcpy.da.Editor(ws, multiuser_mode=versioned)
 
 
 def op_update_field(args):
