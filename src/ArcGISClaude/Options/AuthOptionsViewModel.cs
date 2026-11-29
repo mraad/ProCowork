@@ -1,3 +1,4 @@
+using System;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using ArcGIS.Desktop.Framework.Contracts;
@@ -42,8 +43,8 @@ namespace ArcGISClaude
         {
             "claude-opus-5-5",
             "claude-sonnet-5-5",
-            "claude-haiku-4-5-20251001",
-            "claude-fable-5-1",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
         };
 
         private string _claudePath;
@@ -93,15 +94,21 @@ namespace ArcGISClaude
         {
             var s = EngineSettings.Current;
             s.AuthMode = (AuthMode)AuthModeIndex;
-            s.Model = string.IsNullOrWhiteSpace(ModelName) ? null : ModelName.Trim();
+            var model = string.IsNullOrWhiteSpace(ModelName) ? null : ModelName.Trim();
+            if (EngineSettings.IsValidModelId(model)) s.Model = model;
+            else ShowError($"'{model}' is not a valid model id, so the model was not changed.");
             s.ClaudeExecutablePath = string.IsNullOrWhiteSpace(ClaudePath) ? null : ClaudePath.Trim();
             s.ActiveSecret = Secret; // AuthMode set above; clears the unused field
             if (int.TryParse(SearchRowLimit, out var rowLimit) && rowLimit > 0) s.SearchRowLimit = rowLimit;
             if (int.TryParse(MaxResultChars, out var charLimit) && charLimit > 0) s.MaxResultChars = charLimit;
 
-            AuthSettingsStore.Save(s);
+            try { AuthSettingsStore.Save(s); }
+            catch (Exception ex) { ShowError("Settings could not be saved: " + ex.Message); }
             return Task.FromResult(0);
         }
+
+        private static void ShowError(string message)
+            => ArcGIS.Desktop.Framework.Dialogs.MessageBox.Show(message, "ProCowork");
 
         private void OnCheck()
         {

@@ -10,8 +10,8 @@ namespace ArcGISClaude.Bridge
     /// eyeball-diffable against the three things it must agree with: the handler
     /// tables (<see cref="AppStateOps"/> for reads, RunScript.pyt's OPS for the
     /// rest), the arguments those handlers actually read, and the tool-name
-    /// references in Workspace/CLAUDE.md. Nothing checks that at compile time, so
-    /// change them together. The descriptions are prompt text: the engine reads
+    /// references in Workspace/CLAUDE.md. tests/check_tool_catalogs.py checks the tool
+    /// names against both handler tables; arguments are still checked by hand. The descriptions are prompt text: the engine reads
     /// them on every session, so they state semantics the engine cannot guess
     /// (path = whole dataset vs. layer = the user's selection) and nothing else.
     /// </summary>
@@ -214,7 +214,7 @@ namespace ArcGISClaude.Bridge
         "tool": { "type": "string", "description": "'<module>.<Tool>', e.g. 'analysis.Buffer' or 'management.AddField'." },
         "params": { "description": "Positional list OR keyword object of parameters." },
         "env": { "type": "object", "description": "Optional geoprocessing environments for this run only, e.g. {'overwriteOutput': true, 'outputCoordinateSystem': 'PROJCS[...]'}." },
-        "add_to_map": { "type": "boolean", "description": "Add the output dataset(s) to the active map. Default false." }
+        "add_to_map": { "type": "boolean", "description": "Add the output dataset(s) to the active map (skipped when no map view is active). Default false." }
       },
       "required": ["tool"],
       "additionalProperties": false

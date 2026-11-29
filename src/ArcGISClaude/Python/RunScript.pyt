@@ -31,6 +31,7 @@ import io
 import json
 import linecache
 import os
+import re
 import sys
 import traceback
 
@@ -62,18 +63,17 @@ def _proj():
 
 
 def _active_map(name=None):
+    """The map called `name`, else the active map -- None when a layout or the catalog
+    view is active. Never substitute another map: a same-named layer there may be a
+    different dataset, and data ops write to it."""
     if name:
         aprx = _proj()
         maps = aprx.listMaps(name)
         if not maps:
             raise ValueError("map '%s' not found" % name)
         return maps[0]
-    if _M is not None:
-        return _M
-    if _APRX is not None:
-        maps = _APRX.listMaps()
-        return maps[0] if maps else None
-    return None
+    _proj()  # no project at all is an error, not "no active view"
+    return _M
 
 
 def _find_layer(name, map_name=None):
@@ -81,25 +81,44 @@ def _find_layer(name, map_name=None):
     so both must resolve here."""
     m = _active_map(map_name)
     if m is None:
-        raise ValueError("no map is open; pass the data-source path instead of a layer name")
+        raise ValueError(
+            "no active map view; pass `map` (names are in ping's `maps`) or the data-source path")
     found = m.listLayers(name) or m.listTables(name)
     if not found:
         raise ValueError("layer or table '%s' not found in map '%s'" % (name, m.name))
     return found[0]
 
 
-def _is_path(s):
+# Drive, UNC, URL and memory-workspace forms: unambiguously a data-source path.
+_ROOTED_PATH = re.compile(
+    r"^([a-z]:[\\/]|\\\\|[a-z][a-z0-9+.-]+://|(memory|in_memory)[\\/]|instance_id=)", re.IGNORECASE)
+
+
+def _has_separator(s):
     return ("\\" in s) or ("/" in s)
+
+
+def _layer_or_path(s, map_name=None):
+    """(layer, None) for a map member, (None, path) for data on disk. Layer names may
+    contain slashes ("Pop/SqMi"), so an unrooted value with a separator is a path
+    only when no layer or table in the map is called that."""
+    if _ROOTED_PATH.match(s):
+        return None, s
+    try:
+        return _find_layer(s, map_name), None
+    except (ValueError, RuntimeError):  # not in the map, or no map to look in
+        if _has_separator(s):
+            return None, s
+        raise
 
 
 def _source(name_or_path, map_name=None):
     """Resolve a layer NAME to its on-disk data-source path. Path-based arcpy needs
     no CURRENT, so data ops should use this. A value that already looks like a path
     is returned unchanged (so callers can pass paths from list_layers directly)."""
-    s = str(name_or_path)
-    if _is_path(s):
-        return s
-    lyr = _find_layer(s, map_name)
+    lyr, path = _layer_or_path(str(name_or_path), map_name)
+    if path:
+        return path
     try:
         if lyr.supports("DATASOURCE"):
             return lyr.dataSource
@@ -116,9 +135,9 @@ def _target(args):
     name, map_name = str(args["layer"]), args.get("map")
     if not args.get("selected_only"):
         return _source(name, map_name)
-    if _is_path(name):
+    lyr, path = _layer_or_path(name, map_name)
+    if path:
         raise ValueError("selected_only needs a layer NAME from the map, not a path")
-    lyr = _find_layer(name, map_name)
     if not lyr.getSelectionSet():
         raise ValueError(
             "'%s' has no selected rows; nothing was changed. Select first "
@@ -210,9 +229,9 @@ def _add_to_map(outputs):
     """Add a GP tool's output datasets to the map (nested tools never auto-add).
     Skips anything already in the map -- many tools return their *input* as the
     derived output (AddField, CalculateField), which must not become a duplicate layer."""
-    m = _active_map()
+    m = _M  # not _active_map(): with no project at all this skips instead of raising
     if m is None:
-        return {"added": [], "skipped": "no active map"}
+        return {"added": [], "skipped": "no active map view"}
     present = set()
     for member in list(m.listLayers()) + list(m.listTables()):
         try:
@@ -221,7 +240,7 @@ def _add_to_map(outputs):
             pass  # group / basemap layers have no data source
     added, failed = [], {}
     for out in outputs:
-        if not isinstance(out, str) or not _is_path(out) or _source_key(out) in present:
+        if not isinstance(out, str) or not _has_separator(out) or _source_key(out) in present:
             continue
         try:
             if not arcpy.Exists(out):
@@ -360,14 +379,36 @@ def op_calc_field(args):
     return data
 
 
+def _edit_session(src):
+    """An edit session on src's workspace: a failure part-way rolls every row back,
+    and versioned enterprise data refuses cursor edits without one. A feature
+    service has no edit session (each write posts at once)."""
+    path = arcpy.Describe(src).catalogPath
+    if re.match(r"https?://", path, re.IGNORECASE):
+        return contextlib.nullcontext()
+    d = arcpy.Describe(path)
+    ws, versioned = d.workspace.catalogPath, bool(getattr(d, "isVersioned", False))
+    if versioned and not isinstance(src, str):
+        # A layer can be switched to another version than its connection file
+        # names; the session must open on the version the cursor writes to.
+        info = (getattr(src, "connectionProperties", None) or {}).get("connection_info") or {}
+        if info.get("version"):
+            try:
+                return arcpy.da.Editor(ws, multiuser_mode=True, version=info["version"])
+            except TypeError:
+                pass  # a Pro without Editor's version argument: the connection's version
+    return arcpy.da.Editor(ws, multiuser_mode=versioned)
+
+
 def op_update_field(args):
     src = _target(args)
     n = 0
-    with arcpy.da.UpdateCursor(src, [args["field"]], args.get("where")) as cur:
-        for row in cur:
-            row[0] = args["value"]
-            cur.updateRow(row)
-            n += 1
+    with _edit_session(src):
+        with arcpy.da.UpdateCursor(src, [args["field"]], args.get("where")) as cur:
+            for row in cur:
+                row[0] = args["value"]
+                cur.updateRow(row)
+                n += 1
     return {"updated": n}
 
 
