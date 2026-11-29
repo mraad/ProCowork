@@ -76,7 +76,7 @@ outputs to the map (including `memory\` intermediates), and `describe_layer` rep
 the spatial reference's type and unit so distance/area math is done in the right units.
 
 The bridge's loopback port is ephemeral (chosen at startup) and handed to the engine as an
-HTTP MCP server URL in the generated `.mcp.json`. It starts **automatically** with the
+HTTP MCP server URL in the generated `.mcp.<pid>.json` (one per Pro process). It starts **automatically** with the
 add-in — there's no button to press and nothing to keep alive.
 
 ---
@@ -116,11 +116,13 @@ $env:PATH = "$env:ProgramFiles\dotnet;$env:PATH"   # SDK resolver needs dotnet o
 & $msb .\src\ArcGISClaude\ArcGISClaude.csproj -restore -t:Rebuild -p:Configuration=Release -p:Platform=x64
 ```
 
-Before changing a tool, run the one automated check (plain Python, no ArcPy): it fails when
-the tool catalog and its C# / Python handlers disagree.
+Before changing a tool, run the two automated checks (plain Python, no ArcPy). The first fails when
+the tool catalog and its C# / Python handlers disagree; the second fails when the rule that
+picks a data-source path (every row) or a live layer (the selection) changes.
 
 ```powershell
 python tests\check_tool_catalogs.py
+python tests\test_layer_or_path.py
 ```
 
 ---
@@ -223,7 +225,7 @@ supports a future approval card without rework.
 ArcGISClaude.sln
 src/ArcGISClaude/
   Config.daml                 ribbon tab, dock pane, Chat button, options page
-  Module1.cs                  paths, owns the BridgeService, workspace + .mcp.json seeding, settings load
+  Module1.cs                  paths, owns the BridgeService, workspace + .mcp.<pid>.json seeding, settings load
   Engine/                     ClaudeCodeProcess, StreamJsonReader, AuthResolver, ClaudeLocator, EngineSettings
   Bridge/                     BridgeService (loopback MCP-over-HTTP server), McpTools (tool catalog), AppStateOps (.NET read path), ScriptRunner (per-call ArcPy tool)
   UI/                         ChatDockPane (View/VM), item view models, templates
@@ -235,11 +237,12 @@ src/ArcGISClaude/
   Images/                     ribbon icons (placeholders — replace with real art)
 tests/
   check_tool_catalogs.py      tool catalog vs C# / Python handlers (plain Python)
+  test_layer_or_path.py       RunScript's path-vs-layer rule, with a stub arcpy
 ```
 
 Runtime workspace (engine cwd): `%USERPROFILE%\Documents\ArcGIS\ClaudeWorkspace\` — holds
 `CLAUDE.md` and `reference\*.md` (re-seeded from the shipped template whenever the template
-changes; edit the repo copies, not these) and the generated `.mcp.json`. The bridge's request/result handoff
+changes; edit the repo copies, not these) and the generated `.mcp.<pid>.json`. The bridge's request/result handoff
 uses geoprocessing string parameters rather than files; diagnostics are written to
 `%USERPROFILE%\.arcgis_claude\bridge.log`.
 

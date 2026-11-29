@@ -55,6 +55,7 @@ namespace ArcGISClaude
             // Stops the listener; the engine's next request gets connection-refused
             // the moment Pro shuts down.
             try { _bridge?.Dispose(); } catch { }
+            Paths?.DeleteMcpConfig();
             base.Uninitialize();
         }
 
@@ -79,7 +80,9 @@ namespace ArcGISClaude
         /// <summary>Diagnostic log folder under %USERPROFILE%\.arcgis_claude.</summary>
         public string LogDir { get; private set; }
 
-        public string McpConfigPath => Path.Combine(WorkspaceDir, ".mcp.json");
+        // One file per Pro process: a shared .mcp.json let a second Pro window
+        // overwrite the port/token, so the first window's engine drove the second's project.
+        public string McpConfigPath => Path.Combine(WorkspaceDir, $".mcp.{Environment.ProcessId}.json");
         public string RunScriptToolbox => Path.Combine(PythonDir, "RunScript.pyt");
 
         public static AppPaths Create()
@@ -122,8 +125,12 @@ namespace ArcGISClaude
                     File.Copy(template, target, overwrite: true);
                 }
 
-            // Always (re)generate .mcp.json so the bridge's loopback port + auth
-            // token track the current session.
+            // Older builds shared this file; its token is dead and the engine
+            // runs with --strict-mcp-config, so it is only clutter now.
+            try { File.Delete(Path.Combine(WorkspaceDir, ".mcp.json")); } catch { }
+
+            // Always (re)generate this process's .mcp file so the bridge's loopback
+            // port + auth token track the current session.
             WriteMcpConfig(bridgePort, bridgeToken);
         }
 
@@ -152,12 +159,14 @@ namespace ArcGISClaude
                     }
                 }
             };
-            var json = config.ToString();
+            // The token is new every session, so the file always changes.
+            File.WriteAllText(McpConfigPath, config.ToString());
+        }
 
-            // Port and token change each Pro session, so this rewrites on most loads;
-            // the content check still skips a redundant write when nothing changed.
-            if (!File.Exists(McpConfigPath) || File.ReadAllText(McpConfigPath) != json)
-                File.WriteAllText(McpConfigPath, json);
+        /// <summary>Removes this process's .mcp file; the engine that used it is already dead.</summary>
+        public void DeleteMcpConfig()
+        {
+            try { File.Delete(McpConfigPath); } catch { }
         }
     }
 }

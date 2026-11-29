@@ -37,8 +37,8 @@ namespace ArcGISClaude.UI
         /// ```markdown fence. Left alone, Markdig turns that into a code block and
         /// the panel shows literal pipe characters. Splice the contents of
         /// ```markdown / ```md fences back in as normal Markdown; real code fences
-        /// (```python etc.) pass through untouched. Tolerant of an unclosed fence
-        /// because the text is re-converted on every streaming update.
+        /// (```python etc.) pass through untouched. Tolerant of an unclosed fence,
+        /// which the engine sometimes emits.
         /// </summary>
         private static string UnwrapMarkdownFences(string md)
         {
