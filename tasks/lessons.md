@@ -1,0 +1,2 @@
+- Called AGENTS.md a duplicate because `diff` matched, then overwrote CLAUDE.md through it: it is a symlink. Rule: run `ls -l` / check git mode 120000 before calling a file a copy or writing to it.
+- Left a background `until ... prlctl exec` poll running against a deleted config file; it kept opening console windows in the user's VM session. Rule: stop every background loop with TaskStop (not pkill on the task id) before moving on, and never poll the VM in a loop.
